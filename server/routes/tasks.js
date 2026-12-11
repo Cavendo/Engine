@@ -179,6 +179,22 @@ async function ensureProjectAccess(req, projectId) {
   };
 }
 
+// Keys the dispatcher keeps in tasks.context for its own retry/cooldown bookkeeping.
+// A client-supplied context must not drop or overwrite them.
+const DISPATCHER_CONTEXT_KEYS = ['lastExecutionError', 'dispatcherQuarantine', '_routingWarningLogged', '_lastOverdueNotify'];
+
+function preserveDispatcherContext(nextContext, existingContext) {
+  const merged = { ...(nextContext && typeof nextContext === 'object' ? nextContext : {}) };
+  for (const key of DISPATCHER_CONTEXT_KEYS) {
+    if (existingContext && Object.prototype.hasOwnProperty.call(existingContext, key)) {
+      merged[key] = existingContext[key];
+    } else {
+      delete merged[key];
+    }
+  }
+  return merged;
+}
+
 function applyTaskContextPlan(rawContext) {
   return rawContext && typeof rawContext === 'object' ? rawContext : {};
 }
@@ -1470,7 +1486,8 @@ router.patch('/:id', dualAuth, requireActorAccess({ roles: ['admin', 'operator',
     }
 
     const effectiveProjectId = projectId !== undefined ? projectId : task.project_id;
-    const effectiveContext = context !== undefined ? context : safeJsonParse(task.context, {});
+    const existingContext = safeJsonParse(task.context, {});
+    const effectiveContext = context !== undefined ? preserveDispatcherContext(context, existingContext) : existingContext;
     const effectiveTags = tags !== undefined ? tags : safeJsonParse(task.tags, []);
     if (hasTaskSourceMaterials(effectiveContext) && !effectiveProjectId) {
       return response.validationError(res, 'projectId is required when source materials are attached');
